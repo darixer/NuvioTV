@@ -1,9 +1,11 @@
 package com.nuvio.tv.ui.screens.player
 
+import android.app.Activity
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.player.FrameRateUtils
+import com.nuvio.tv.core.player.FormulerAfrController
 import com.nuvio.tv.data.local.FrameRateMatchingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +27,80 @@ internal const val AFR_PREFLIGHT_FALLBACK_TIMEOUT_MS = 5_000L
 internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L
 /** Minimum remaining time to attempt NextLib / extractor after OkHttp. */
 internal const val AFR_PREFLIGHT_MIN_STAGE_MS = 2_000L
+
+
+/**
+ * Use the real HDMI output API on Formuler Z-series devices. The generic Android
+ * Display API only describes the logical display on these boxes and may select
+ * the wrong physical HDMI resolution. For Formuler we therefore keep the
+ * ProductService-reported resolution and change cadence only.
+ */
+private suspend fun PlayerRuntimeController.applyAfrFrameRate(
+    activity: Activity,
+    targetFrameRate: Float,
+    videoWidth: Int?,
+    videoHeight: Int?,
+    resolutionMatchingEnabled: Boolean,
+    isStale: () -> Boolean
+) {
+    if (isStale()) return
+
+    if (FormulerAfrController.isSupportedDevice()) {
+        // Deliberately do not use refineFrameRateForDisplay() or Android Display.Mode here.
+        // ProductService provides the authoritative physical HDMI mode and capability list.
+        val result = FormulerAfrController.applyFrameRate(context, targetFrameRate)
+        if (isStale() || result == null) return
+
+        mpvDelayStartAfterAfrSwitch = result.changed
+        result.displayMode?.let { mode ->
+            _uiState.update {
+                it.copy(
+                    displayModeInfo = DisplayModeInfo(
+                        width = mode.width,
+                        height = mode.height,
+                        refreshRate = mode.refreshRateHz
+                    ),
+                    showDisplayModeInfo = true
+                )
+            }
+        }
+        return
+    }
+
+    val initialDisplayModeId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        withContext(Dispatchers.Main) {
+            activity.window?.decorView?.display?.mode?.modeId
+        }
+    } else {
+        null
+    }
+
+    if (isStale()) return
+    val result = FrameRateUtils.matchFrameRateAndWait(
+        activity = activity,
+        frameRate = targetFrameRate,
+        videoWidth = videoWidth,
+        videoHeight = videoHeight,
+        resolutionMatchingEnabled = resolutionMatchingEnabled
+    )
+    if (isStale()) return
+
+    if (result != null) {
+        mpvDelayStartAfterAfrSwitch = initialDisplayModeId != null &&
+            initialDisplayModeId != result.appliedMode.modeId
+
+        _uiState.update {
+            it.copy(
+                displayModeInfo = DisplayModeInfo(
+                    width = result.appliedMode.physicalWidth,
+                    height = result.appliedMode.physicalHeight,
+                    refreshRate = result.appliedMode.refreshRate
+                ),
+                showDisplayModeInfo = true
+            )
+        }
+    }
+}
 
 /** A stream switch or a player release: a preflight still running for the old stream stands down. */
 internal fun PlayerRuntimeController.cancelAfrPreflight() {
@@ -89,46 +165,25 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
                     detectedFrameRateSource = FrameRateSource.PROBE
                 )
             }
-            val prefer23976ProbeBias = cached.raw in 23.95f..23.999f
-            val targetFrameRate = FrameRateUtils.refineFrameRateForDisplay(
-                activity = activity,
-                detectedFps = cached.snapped,
-                prefer23976Near24 = prefer23976ProbeBias
-            )
-            val initialDisplayModeId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                withContext(Dispatchers.Main) {
-                    activity.window?.decorView?.display?.mode?.modeId
-                }
+            val targetFrameRate = if (FormulerAfrController.isSupportedDevice()) {
+                cached.snapped
             } else {
-                null
+                val prefer23976ProbeBias = cached.raw in 23.95f..23.999f
+                FrameRateUtils.refineFrameRateForDisplay(
+                    activity = activity,
+                    detectedFps = cached.snapped,
+                    prefer23976Near24 = prefer23976ProbeBias
+                )
             }
 
-            if (isStale()) return
-            val result = FrameRateUtils.matchFrameRateAndWait(
+            applyAfrFrameRate(
                 activity = activity,
-                frameRate = targetFrameRate,
+                targetFrameRate = targetFrameRate,
                 videoWidth = cached.videoWidth,
                 videoHeight = cached.videoHeight,
-                resolutionMatchingEnabled = resolutionMatchingEnabled
+                resolutionMatchingEnabled = resolutionMatchingEnabled,
+                isStale = { isStale() }
             )
-            if (isStale()) return
-
-            if (result != null) {
-                val switchedDisplayMode = initialDisplayModeId != null &&
-                    initialDisplayModeId != result.appliedMode.modeId
-                mpvDelayStartAfterAfrSwitch = switchedDisplayMode
-
-                _uiState.update {
-                    it.copy(
-                        displayModeInfo = DisplayModeInfo(
-                            width = result.appliedMode.physicalWidth,
-                            height = result.appliedMode.physicalHeight,
-                            refreshRate = result.appliedMode.refreshRate
-                        ),
-                        showDisplayModeInfo = true
-                    )
-                }
-            }
             return
         }
 
@@ -223,46 +278,25 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
             )
         }
 
-        val prefer23976ProbeBias = detection.raw in 23.95f..23.999f
-        val targetFrameRate = FrameRateUtils.refineFrameRateForDisplay(
-            activity = activity,
-            detectedFps = detection.snapped,
-            prefer23976Near24 = prefer23976ProbeBias
-        )
-        val initialDisplayModeId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            withContext(Dispatchers.Main) {
-                activity.window?.decorView?.display?.mode?.modeId
-            }
+        val targetFrameRate = if (FormulerAfrController.isSupportedDevice()) {
+            detection.snapped
         } else {
-            null
+            val prefer23976ProbeBias = detection.raw in 23.95f..23.999f
+            FrameRateUtils.refineFrameRateForDisplay(
+                activity = activity,
+                detectedFps = detection.snapped,
+                prefer23976Near24 = prefer23976ProbeBias
+            )
         }
 
-        if (isStale()) return
-        val result = FrameRateUtils.matchFrameRateAndWait(
+        applyAfrFrameRate(
             activity = activity,
-            frameRate = targetFrameRate,
+            targetFrameRate = targetFrameRate,
             videoWidth = detection.videoWidth,
             videoHeight = detection.videoHeight,
-            resolutionMatchingEnabled = resolutionMatchingEnabled
+            resolutionMatchingEnabled = resolutionMatchingEnabled,
+            isStale = { isStale() }
         )
-        if (isStale()) return
-
-        if (result != null) {
-            val switchedDisplayMode = initialDisplayModeId != null &&
-                initialDisplayModeId != result.appliedMode.modeId
-            mpvDelayStartAfterAfrSwitch = switchedDisplayMode
-
-            _uiState.update {
-                it.copy(
-                    displayModeInfo = DisplayModeInfo(
-                        width = result.appliedMode.physicalWidth,
-                        height = result.appliedMode.physicalHeight,
-                        refreshRate = result.appliedMode.refreshRate
-                    ),
-                    showDisplayModeInfo = true
-                )
-            }
-        }
     } finally {
         // A switch or release already cleared the flag and a newer preflight may own it now.
         if (!isStale()) {

@@ -141,4 +141,25 @@ class FormulerAfrModePolicyTest {
             FormulerAfrModePolicy.selectMode("1080P_60", modes, 50f)
         )
     }
+
+    @Test
+    fun `Formuler output labels parse fractional rates and physical dimensions`() {
+        val fullHdFilm = FormulerAfrModePolicy.parseOutputMode("1080P_23")
+        val uhd24 = FormulerAfrModePolicy.parseOutputMode("3840-2160P_24")
+        val fullHd5994 = FormulerAfrModePolicy.parseOutputMode("1080P_59")
+
+        assertEquals(1920, fullHdFilm?.width)
+        assertEquals(1080, fullHdFilm?.height)
+        assertEquals(film23976, fullHdFilm?.refreshRateHz ?: 0f, 0.001f)
+        assertEquals(3840, uhd24?.width)
+        assertEquals(2160, uhd24?.height)
+        assertEquals(24f, uhd24?.refreshRateHz ?: 0f, 0.001f)
+        assertEquals(ntsc5994, fullHd5994?.refreshRateHz ?: 0f, 0.001f)
+    }
+
+    @Test
+    fun `unknown Formuler resolution labels are rejected`() {
+        assertNull(FormulerAfrModePolicy.parseOutputMode("7680-4320P_60"))
+        assertNull(FormulerAfrModePolicy.parseOutputMode("1080P_"))
+    }
 }
