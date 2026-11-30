@@ -51,7 +51,7 @@ private suspend fun PlayerRuntimeController.applyAfrFrameRate(
         val result = FormulerAfrController.applyFrameRate(context, targetFrameRate)
         if (isStale() || result == null) return
 
-        mpvDelayStartAfterAfrSwitch = result.changed
+        delayStartAfterAfrSwitch = result.changed
         result.displayMode?.let { mode ->
             _uiState.update {
                 it.copy(
@@ -86,7 +86,7 @@ private suspend fun PlayerRuntimeController.applyAfrFrameRate(
     if (isStale()) return
 
     if (result != null) {
-        mpvDelayStartAfterAfrSwitch = initialDisplayModeId != null &&
+        delayStartAfterAfrSwitch = initialDisplayModeId != null &&
             initialDisplayModeId != result.appliedMode.modeId
 
         _uiState.update {
@@ -118,7 +118,7 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
 ) {
     fun isStale() = !afrPreflightGate.isCurrent(preflightToken)
     if (isStale()) return
-    mpvDelayStartAfterAfrSwitch = false
+    delayStartAfterAfrSwitch = false
 
     if (frameRateMatchingMode == FrameRateMatchingMode.OFF) {
         _uiState.update {
