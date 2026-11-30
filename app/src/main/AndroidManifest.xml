@@ -5,6 +5,7 @@
     <!-- Android 11+ fix: SpeechRecognizer not available without this -->
     <!-- https://stackoverflow.com/questions/64319117/speechrecognizer-not-available-when-targeting-android-11 -->
     <queries>
+        <package android:name="tv.formuler.productservice" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

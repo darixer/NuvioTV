@@ -5,6 +5,8 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.core.player.FormulerAfrController
+
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.layout.boundsInWindow
 import android.graphics.RectF
@@ -536,6 +538,7 @@ fun PlayerScreen(
     }
 
     // Frame rate matching lifecycle.
+    val afrApplicationContext = LocalContext.current.applicationContext
     val activity = LocalContext.current as? android.app.Activity
     LaunchedEffect(activity) {
         viewModel.attachHostActivity(activity)
@@ -547,17 +550,25 @@ fun PlayerScreen(
         }
     }
     LaunchedEffect(uiState.frameRateMatchingMode) {
-        if (activity != null &&
-            uiState.frameRateMatchingMode == com.nuvio.tv.data.local.FrameRateMatchingMode.OFF
-        ) {
-            com.nuvio.tv.core.player.FrameRateUtils.restoreOriginalDisplayMode(activity)
+        if (uiState.frameRateMatchingMode == com.nuvio.tv.data.local.FrameRateMatchingMode.OFF) {
+            if (FormulerAfrController.isSupportedDevice()) {
+                FormulerAfrController.restoreOriginalOutput(afrApplicationContext)
+            } else if (activity != null) {
+                com.nuvio.tv.core.player.FrameRateUtils.restoreOriginalDisplayMode(activity)
+            }
         }
     }
-    // Restore original display mode when leaving the player
+    // Restore the original HDMI/display mode when leaving the player.
     val currentFrameRateMatchingMode by rememberUpdatedState(uiState.frameRateMatchingMode)
     DisposableEffect(activity) {
         onDispose {
-            if (activity != null) {
+            if (FormulerAfrController.isSupportedDevice()) {
+                FormulerAfrController.finishSessionAsync(
+                    context = afrApplicationContext,
+                    restoreOutput = currentFrameRateMatchingMode !=
+                        com.nuvio.tv.data.local.FrameRateMatchingMode.START
+                )
+            } else if (activity != null) {
                 if (currentFrameRateMatchingMode == com.nuvio.tv.data.local.FrameRateMatchingMode.START_STOP) {
                     com.nuvio.tv.core.player.FrameRateUtils.restoreOriginalDisplayMode(activity)
                 } else {
