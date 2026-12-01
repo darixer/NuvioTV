@@ -91,7 +91,7 @@ import kotlin.math.min
 import androidx.media3.common.Tracks
 
 
-private const val MPV_AFR_SETTLE_DELAY_MS = 2_000L
+private const val AFR_DISPLAY_SETTLE_DELAY_MS = 2_000L
 private const val AUDIO_DELAY_REFRESH_DEBOUNCE_MS = 120L
 private const val PLAYER_RELEASE_TIMEOUT_MS = 3000L
 private const val PLAYER_REBUILD_SETTLE_DELAY_MS = 120L
@@ -203,7 +203,7 @@ internal fun PlayerRuntimeController.initializePlayer(
             }
             hasTriedDv7HevcFallback = false
             forceDv7ToHevc = false
-            mpvDelayStartAfterAfrSwitch = false
+            delayStartAfterAfrSwitch = false
             playerInitializationStartedAtMs = System.currentTimeMillis()
             // Reset per playback; only the ExoPlayer custom-buffer path sets a real value.
             effectiveBackBufferDurationMs = 0
@@ -311,10 +311,11 @@ internal fun PlayerRuntimeController.initializePlayer(
                     }
                     // A switch or release during the preflight replaced this start-up.
                     if (!afrPreflightGate.isCurrent(afrPreflightToken)) return@launch
-                    if (mpvDelayStartAfterAfrSwitch) {
-                        Log.d(PlayerRuntimeController.TAG, "AFR display mode switched; delaying MPV start by ${MPV_AFR_SETTLE_DELAY_MS}ms")
-                        delay(MPV_AFR_SETTLE_DELAY_MS)
+                    if (delayStartAfterAfrSwitch) {
+                        Log.d(PlayerRuntimeController.TAG, "AFR display mode switched; delaying MPV start by ${AFR_DISPLAY_SETTLE_DELAY_MS}ms")
+                        delay(AFR_DISPLAY_SETTLE_DELAY_MS)
                     }
+                    if (!afrPreflightGate.isCurrent(afrPreflightToken)) return@launch
                     setLoadingStatus(
                         phase = "mpv_buffering",
                         message = context.getString(R.string.player_loading_buffering)
@@ -654,6 +655,14 @@ internal fun PlayerRuntimeController.initializePlayer(
                 afrJob.cancel()
             }
 
+            if (!afrPreflightGate.isCurrent(afrPreflightToken)) return@launch
+            if (delayStartAfterAfrSwitch) {
+                Log.d(
+                    PlayerRuntimeController.TAG,
+                    "AFR display mode switched; delaying ExoPlayer start by ${AFR_DISPLAY_SETTLE_DELAY_MS}ms"
+                )
+                delay(AFR_DISPLAY_SETTLE_DELAY_MS)
+            }
             if (!afrPreflightGate.isCurrent(afrPreflightToken)) return@launch
 
             // ── Libass Setup (From 0.5.7-beta/Left) ──
